@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the application",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "pin15": { "type": "string", "pattern": "^[0-9]{15}$" },
+        "isOnline": { "type": "boolean" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" },
+        "language": { "type": "string", "maxLength": 10 },
+        "isOnline": { "type": "boolean" }
+      },
+      "required": ["uid", "name", "pin15", "createdAt", "updatedAt", "isOnline", "language"]
+    },
+    "GlobalMessage": {
+      "title": "Global Message",
+      "description": "A message in the global chat",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "maxLength": 1000 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderPin": { "type": "string", "pattern": "^[0-9]{15}$" },
+        "createdAt": { "type": "timestamp" },
+        "visibility": { "type": "string", "enum": ["public"] }
+      },
+      "required": ["text", "senderId", "senderName", "senderPin", "createdAt", "visibility"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "A private or group chat session",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["private", "group"] },
+        "participants": { 
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "maxItems": 50
+        },
+        "name": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" },
+        "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastMessageAt": { "type": "timestamp" },
+        "admins": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "maxItems": 50 },
+        "privacy": { "type": "string", "enum": ["public", "private"] },
+        "joinRequests": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "maxItems": 50 },
+        "announcement": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["type", "participants", "createdAt", "updatedAt", "name", "lastMessage", "lastMessageAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A message within a specific chat",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "timestamp" },
+        "mediaUrl": { "type": "string", "maxLength": 1048576 },
+        "type": { "type": "string", "enum": ["text", "image", "audio", "video"] },
+        "participants": { 
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "maxItems": 50
+        }
+      },
+      "required": ["chatId", "text", "senderId", "createdAt", "type", "mediaUrl", "participants"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles"
+    },
+    "/global_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GlobalMessage" },
+      "description": "Global chat messages"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Chat sessions"
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages for all chats (queried by chatId)"
+    }
+  }
+}
