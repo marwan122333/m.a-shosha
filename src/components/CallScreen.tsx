@@ -25,6 +25,14 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
 
   const isCaller = currentUser?.uid === call.callerId;
+  const handleAcceptCall = async () => {
+    try {
+      await updateDoc(doc(db, 'calls', call.id), { status: 'connected' });
+    } catch (e) {
+      toast.error('حدث خطأ أثناء قبول المكالمة');
+    }
+  };
+
   const isConnected = call.status === 'connected';
 
   // Timer
@@ -48,6 +56,8 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
     const setupWebRTC = async () => {
       if (!currentUser) return;
       
+      toast.info('يرجى السماح باستخدام الكاميرا والميكروفون...', { duration: 4000 });
+
       const pc = new RTCPeerConnection({
         iceServers: [
           { urls: ['stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }
@@ -292,7 +302,32 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
             <h2 className="text-2xl font-bold text-white mb-2">
               {isCaller ? 'جاري الاتصال...' : 'مكالمة واردة...'}
             </h2>
-            <p className="text-slate-400">يرجى الانتظار</p>
+            <p className="text-slate-400 mb-8">يرجى الانتظار</p>
+            
+            {!isCaller && (
+              <div className="flex gap-4">
+                <button 
+                  onClick={handleAcceptCall}
+                  className="bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-3 rounded-full shadow-lg font-medium transition-colors"
+                >
+                  رد
+                </button>
+                <button 
+                  onClick={handleEndCall}
+                  className="bg-red-500 hover:bg-red-600 text-white px-8 py-3 rounded-full shadow-lg font-medium transition-colors"
+                >
+                  رفض
+                </button>
+              </div>
+            )}
+            {isCaller && (
+              <button 
+                onClick={handleEndCall}
+                className="bg-red-500 hover:bg-red-600 text-white px-8 py-3 rounded-full shadow-lg font-medium transition-colors"
+              >
+                إنهاء
+              </button>
+            )}
           </div>
         )}
       </div>

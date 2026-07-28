@@ -137,8 +137,8 @@ export default function ChatArea() {
     if (!file || !currentUser || activeChatId === null) return;
     
     // Using base64 strings since Firebase Storage is not fully configured
-    if (file.size > 750000) { 
-      toast.error('حجم الملف كبير جداً. الحد الأقصى 750 كيلوبايت');
+    if (file.size > 500000) { 
+      toast.error('حجم الملف كبير جداً. الحد الأقصى 500 كيلوبايت');
       return;
     }
 
