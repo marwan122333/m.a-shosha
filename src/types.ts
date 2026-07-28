@@ -6,6 +6,9 @@ export interface User {
   language: string;
   createdAt: number;
   updatedAt: number;
+  friends?: string[];
+  friendRequests?: string[];
+  fcmTokens?: string[];
 }
 
 export interface GlobalMessage {

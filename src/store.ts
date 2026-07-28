@@ -6,6 +6,7 @@ interface AppState {
   setCurrentUser: (user: User | null) => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
+  setTheme: (theme: 'light' | 'dark') => void;
   language: 'en' | 'ar';
   setLanguage: (lang: 'en' | 'ar') => void;
   activeChatId: string | null;
@@ -17,6 +18,7 @@ export const useAppStore = create<AppState>((set) => ({
   setCurrentUser: (user) => set({ currentUser: user }),
   theme: 'dark',
   toggleTheme: () => set((state) => ({ theme: state.theme === 'light' ? 'dark' : 'light' })),
+  setTheme: (theme) => set({ theme }),
   language: 'ar',
   setLanguage: (lang) => set({ language: lang }),
   activeChatId: null, // null means global chat

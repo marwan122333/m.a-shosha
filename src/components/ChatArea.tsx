@@ -4,8 +4,10 @@ import { Globe, Send, PhoneCall, Paperclip, Loader2, MessageCircle, Settings, Us
 import { useAppStore } from '../store';
 import { auth, db } from '../firebase';
 import { collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, doc, serverTimestamp, limit, getDocs } from 'firebase/firestore';
-import { GlobalMessage, Message } from '../types';
+import { GlobalMessage, Message, Chat } from '../types';
 import { toast } from 'sonner';
+import CallScreen from './CallScreen';
+import PinInput from './PinInput';
 
 export default function ChatArea() {
   const { t } = useTranslation();
@@ -65,95 +67,74 @@ export default function ChatArea() {
   }, [currentUser, activeChatId]);
 
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || activeChatId === null) {
+      setMessages([]);
+      return;
+    }
     
-    let q;
     let unsubscribe: () => void;
+    let unsubscribeChat: () => void;
     
     setLoading(true);
     
-    if (activeChatId === null) {
-      q = query(
-        collection(db, 'global_messages'),
-        orderBy('createdAt', 'desc'),
-        limit(100)
-      );
-      unsubscribe = onSnapshot(q, (snapshot) => {
-        const msgs: GlobalMessage[] = [];
-        snapshot.forEach((doc) => {
-          msgs.unshift({ id: doc.id, ...doc.data() } as GlobalMessage);
-        });
-        setMessages(msgs);
-        setLoading(false);
-        setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
-      }, (error) => {
-        console.error(error);
-        setLoading(false);
-      });
-    } else {
-      // First, get the participants of this chat to send with new messages
-      const chatRef = doc(db, 'chats', activeChatId);
-      const unsubscribeChat = onSnapshot(chatRef, (snapshot) => {
-        if (snapshot.exists()) {
-          setChatParticipants(snapshot.data().participants);
-        }
+    // First, get the participants of this chat to send with new messages
+    const chatRef = doc(db, 'chats', activeChatId);
+    unsubscribeChat = onSnapshot(chatRef, (snapshot) => {
+      if (snapshot.exists()) {
+        setChatParticipants(snapshot.data().participants);
+      }
+    });
+    
+    // We will just query messages where chatId matches, and rely on rule allowing read if participant
+    const q = query(
+      collection(db, 'messages'),
+      where('chatId', '==', activeChatId)
+    );
+    
+    unsubscribe = onSnapshot(q, (snapshot) => {
+      const msgs: Message[] = [];
+      snapshot.forEach((docSnap) => {
+        msgs.push({ id: docSnap.id, ...docSnap.data() } as Message);
       });
       
-      // We will just query messages where chatId matches, and rely on rule allowing read if participant
-      // Note: In real app, we need composite index for this query if orderBy is added. 
-      // To bypass requiring index during prototype, we can fetch messages and sort on client.
-      q = query(
-        collection(db, 'messages'),
-        where('chatId', '==', activeChatId)
-      );
+      // Client-side sorting because we don't have a composite index for where('chatId') + orderBy('createdAt')
+      msgs.sort((a, b) => a.createdAt - b.createdAt);
       
-      unsubscribe = onSnapshot(q, (snapshot) => {
-        const msgs: Message[] = [];
-        snapshot.forEach((doc) => {
-          msgs.push({ id: doc.id, ...doc.data() } as Message);
-        });
-        
-        // Client-side sorting because we don't have a composite index for where('chatId') + orderBy('createdAt')
-        msgs.sort((a, b) => a.createdAt - b.createdAt);
-        
-        setMessages(msgs);
-        setLoading(false);
-        setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
-      }, (error) => {
-        console.error(error);
-        setLoading(false);
-      });
-      
-      return () => {
-        if (unsubscribe) unsubscribe();
-        if (unsubscribeChat) unsubscribeChat();
-      };
-    }
-
+      setMessages(msgs);
+      setLoading(false);
+      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    }, (error) => {
+      console.error(error);
+      setLoading(false);
+    });
+    
     return () => {
       if (unsubscribe) unsubscribe();
+      if (unsubscribeChat) unsubscribeChat();
     };
   }, [currentUser, activeChatId]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !currentUser) return;
+    if (!file || !currentUser || activeChatId === null) return;
     
-    if (file.size > 700000) { // ~700KB limit for base64 storage in firestore document
-      toast.error('حجم الملف كبير جداً. الحد الأقصى 700 كيلوبايت');
+    // Using base64 strings since Firebase Storage is not fully configured
+    if (file.size > 750000) { 
+      toast.error('حجم الملف كبير جداً. الحد الأقصى 750 كيلوبايت');
       return;
     }
 
+    const type = file.type.startsWith('image/') ? 'image' : 
+                 file.type.startsWith('audio/') ? 'audio' :
+                 file.type.startsWith('video/') ? 'video' : 'file';
+
+    const toastId = toast.loading('جاري رفع الملف...');
+    
     const reader = new FileReader();
     reader.onload = async (event) => {
       const dataUrl = event.target?.result as string;
-      
-      const type = file.type.startsWith('image/') ? 'image' : 
-                   file.type.startsWith('audio/') ? 'audio' :
-                   file.type.startsWith('video/') ? 'video' : 'file';
-
       try {
         const messageData = {
           chatId: activeChatId,
@@ -164,24 +145,22 @@ export default function ChatArea() {
           createdAt: serverTimestamp(),
           type,
           mediaUrl: dataUrl,
-          participants: activeChatId === null ? ['global'] : chatParticipants,
+          participants: chatParticipants,
         };
 
-        if (activeChatId === null) {
-          await addDoc(collection(db, 'global_messages'), { ...messageData, visibility: 'public' });
-        } else {
-          await addDoc(collection(db, 'messages'), messageData);
-          await updateDoc(doc(db, 'chats', activeChatId), {
-            lastMessage: `ملف: ${file.name}`,
-            lastMessageAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
-        }
+        await addDoc(collection(db, 'messages'), messageData);
+        await updateDoc(doc(db, 'chats', activeChatId), {
+          lastMessage: `ملف: ${file.name}`,
+          lastMessageAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        toast.success('تم إرسال الملف', { id: toastId });
       } catch (error: any) {
-        toast.error(error.message);
+        toast.error('فشل إرسال الملف: ' + error.message, { id: toastId });
       }
     };
     reader.readAsDataURL(file);
+    
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -193,35 +172,22 @@ export default function ChatArea() {
     setInputText('');
 
     try {
-      if (activeChatId === null) {
-        // Send to global chat
-        await addDoc(collection(db, 'global_messages'), {
-          text,
-          senderId: currentUser.uid,
-          senderName: currentUser.name,
-          senderPin: currentUser.pin15,
-          createdAt: serverTimestamp(),
-          visibility: 'public'
-        });
-      } else {
-        // Send to specific chat
-        await addDoc(collection(db, 'messages'), {
-          chatId: activeChatId,
-          text,
-          senderId: currentUser.uid,
-          createdAt: serverTimestamp(),
-          type: 'text',
-          participants: chatParticipants,
-          mediaUrl: ''
-        });
-        
-        // Update chat lastMessage
-        await updateDoc(doc(db, 'chats', activeChatId), {
-          lastMessage: text,
-          lastMessageAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-      }
+      await addDoc(collection(db, 'messages'), {
+        chatId: activeChatId,
+        text,
+        senderId: currentUser.uid,
+        createdAt: serverTimestamp(),
+        type: 'text',
+        participants: chatParticipants,
+        mediaUrl: ''
+      });
+      
+      // Update chat lastMessage
+      await updateDoc(doc(db, 'chats', activeChatId), {
+        lastMessage: text,
+        lastMessageAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
     } catch (error: any) {
       toast.error('Failed to send message: ' + error.message);
     }
@@ -241,6 +207,22 @@ export default function ChatArea() {
         createdAt: serverTimestamp()
       };
       await addDoc(collection(db, 'calls'), callData);
+      
+      // Add system message
+      await addDoc(collection(db, 'messages'), {
+        chatId: activeChatId,
+        text: '📞 مكالمة صوتية...',
+        senderId: currentUser.uid,
+        createdAt: serverTimestamp(),
+        type: 'text',
+        participants: chatParticipants,
+        mediaUrl: ''
+      });
+      await updateDoc(doc(db, 'chats', activeChatId), {
+        lastMessage: '📞 مكالمة صوتية',
+        lastMessageAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
     } catch (error: any) {
       toast.error('حدث خطأ أثناء بدء المكالمة: ' + error.message);
     }
@@ -256,14 +238,8 @@ export default function ChatArea() {
   };
 
   const handleEndCall = async () => {
-    if (!activeCall) return;
-    try {
-      await updateDoc(doc(db, 'calls', activeCall.id), { status: 'ended' });
-      setShowCallUI(false);
-      setActiveCall(null);
-    } catch (error) {
-      toast.error('حدث خطأ');
-    }
+    setShowCallUI(false);
+    setActiveCall(null);
   };
 
   const handleUpdatePrivacy = async (privacy: 'public' | 'private') => {
@@ -314,43 +290,30 @@ export default function ChatArea() {
     }
   };
 
+  if (activeChatId === null) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center bg-white dark:bg-slate-950 text-slate-500 dark:text-slate-400">
+        <MessageCircle className="w-16 h-16 mb-4 opacity-50" />
+        <p className="text-lg">اختر محادثة للبدء أو قم بإنشاء محادثة جديدة</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col h-full bg-slate-950 relative">
+    <div className="flex flex-col h-full bg-white dark:bg-slate-950 relative">
       {/* Call UI Overlay */}
       {showCallUI && activeCall && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-4 w-80 animate-in fade-in slide-in-from-top-4">
-          <div className="w-16 h-16 rounded-full bg-blue-600/20 flex items-center justify-center animate-pulse">
-            <PhoneCall className="w-8 h-8 text-blue-500" />
-          </div>
-          <div className="text-center">
-            <h3 className="text-lg font-bold text-white">مكالمة صوتية</h3>
-            <p className="text-sm text-slate-400">
-              {activeCall.status === 'ringing' ? (activeCall.callerId === currentUser?.uid ? 'جاري الاتصال...' : 'مكالمة واردة...') : 'متصل'}
-            </p>
-          </div>
-          <div className="flex items-center gap-4 mt-2">
-            {activeCall.status === 'ringing' && activeCall.callerId !== currentUser?.uid && (
-              <button onClick={handleAcceptCall} className="w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center text-white transition-colors shadow-lg shadow-emerald-900/20">
-                <PhoneCall className="w-5 h-5" />
-              </button>
-            )}
-            <button onClick={handleEndCall} className="w-12 h-12 rounded-full bg-red-600 hover:bg-red-500 flex items-center justify-center text-white transition-colors shadow-lg shadow-red-900/20">
-              <PhoneCall className="w-5 h-5 rotate-[135deg]" />
-            </button>
-          </div>
-        </div>
+        <CallScreen call={activeCall} onEndCall={handleEndCall} />
       )}
 
       {/* Header */}
-      <header className="h-16 border-b border-slate-800 flex items-center justify-between px-6 bg-slate-950/80 backdrop-blur-md sticky top-0 z-10">
+      <header className="h-16 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-6 bg-white/80 dark:bg-slate-950/80 backdrop-blur-md sticky top-0 z-10">
         <div className="flex items-center gap-3">
           <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]"></div>
-          <h2 className="font-semibold text-white">
-            {activeChatId === null 
-              ? t('global_chat') + ' (الكل)' 
-              : chatDetails?.type === 'group' 
-                ? chatDetails.name 
-                : 'محادثة آمنة'}
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            {chatDetails?.type === 'group' 
+              ? chatDetails.name 
+              : 'محادثة آمنة'}
           </h2>
         </div>
         
@@ -358,7 +321,7 @@ export default function ChatArea() {
           {chatDetails?.type === 'group' && (
             <button 
               onClick={() => setShowGroupSettings(true)}
-              className="text-slate-400 hover:text-white transition-colors"
+              className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
               title="إعدادات المجموعة"
             >
               <Settings className="w-5 h-5" />
@@ -366,12 +329,12 @@ export default function ChatArea() {
           )}
           <button 
             onClick={handleAudioCall}
-            className="text-slate-400 hover:text-white transition-colors"
+            className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
             title={t('audio_call')}
           >
             <PhoneCall className="w-5 h-5" />
           </button>
-          <div className="hidden sm:block px-4 py-1.5 bg-slate-800 rounded-lg text-sm font-medium border border-slate-700 text-slate-300">
+          <div className="hidden sm:block px-4 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
             تشفير E2EE نشط
           </div>
         </div>
@@ -533,17 +496,18 @@ export default function ChatArea() {
                 <h4 className="text-sm font-semibold text-slate-300 mb-3 flex items-center gap-2">
                   <Users className="w-4 h-4" /> دعوة عضو (برقم 15 خانة)
                 </h4>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={invitePin}
-                    onChange={(e) => setInvitePin(e.target.value)}
-                    placeholder="123456789012345"
-                    className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:border-blue-500/50 outline-none font-mono"
-                  />
+                <div className="flex flex-col gap-3 items-center">
+                  <div className="w-full">
+                    <PinInput 
+                      length={15}
+                      value={invitePin}
+                      onChange={setInvitePin}
+                      onSubmit={handleInviteUser}
+                    />
+                  </div>
                   <button 
                     onClick={handleInviteUser}
-                    className="bg-blue-600 hover:bg-blue-500 text-white px-3 rounded-lg text-sm transition-colors"
+                    className="w-full sm:w-auto bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-lg text-sm transition-colors"
                   >
                     إضافة
                   </button>

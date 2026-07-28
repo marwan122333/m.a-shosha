@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { auth, db } from './firebase';
+import { auth, db, requestNotificationPermission, messaging } from './firebase';
 import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { onMessage } from 'firebase/messaging';
 import { useAppStore } from './store';
 import { User } from './types';
 import { generateRandomPin15 } from './utils';
@@ -36,8 +37,9 @@ export default function App() {
         const userRef = doc(db, 'users', firebaseUser.uid);
         const userSnap = await getDoc(userRef);
         
+        let userData: User;
         if (userSnap.exists()) {
-          const userData = userSnap.data() as User;
+          userData = userSnap.data() as User;
           setCurrentUser(userData);
           // Update online status
           await updateDoc(userRef, {
@@ -46,7 +48,7 @@ export default function App() {
           });
         } else {
           const pin15 = generateRandomPin15();
-          const newUser: User = {
+          userData = {
             uid: firebaseUser.uid,
             name: firebaseUser.displayName || 'مستخدم جديد',
             pin15,
@@ -57,13 +59,23 @@ export default function App() {
           };
           
           await setDoc(userRef, {
-            ...newUser,
+            ...userData,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
           });
           
-          setCurrentUser(newUser);
+          setCurrentUser(userData);
         }
+        
+        // Request FCM permissions
+        requestNotificationPermission(firebaseUser.uid);
+        
+        if (messaging) {
+          onMessage(messaging, (payload) => {
+            toast.info(payload.notification?.title + '\n' + payload.notification?.body);
+          });
+        }
+        
       } else {
         if (currentUser) {
           const userRef = doc(db, 'users', currentUser.uid);

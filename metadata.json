@@ -1,6 +1,6 @@
 {
   "name": "تواصل",
   "description": "منصة تواصل مشفرة وآمنة مع غرف عامة ومحادثات خاصة",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

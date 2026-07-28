@@ -1,25 +1,45 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Globe, Plus, LogOut, Moon, Sun, Languages, Copy, Check, Users, MessageCircle, Search } from 'lucide-react';
+import { Plus, LogOut, Settings, Copy, Check, Users, MessageCircle, Search, Image as ImageIcon } from 'lucide-react';
 import { useAppStore } from '../store';
 import { auth, db } from '../firebase';
 import { signOut } from 'firebase/auth';
-import { collection, query, where, onSnapshot, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, getDocs, addDoc, updateDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { Chat, User } from '../types';
 import { toast } from 'sonner';
+import PinInput from './PinInput';
+import FriendsModal from './FriendsModal';
 
 export default function Sidebar() {
-  const { t } = useTranslation();
-  const { currentUser, theme, toggleTheme, language, setLanguage, activeChatId, setActiveChatId } = useAppStore();
+  const { t, i18n } = useTranslation();
+  const { currentUser, setCurrentUser, language, setLanguage, activeChatId, setActiveChatId, theme, setTheme } = useAppStore();
   const [copied, setCopied] = useState(false);
   const [chats, setChats] = useState<Chat[]>([]);
   const [showNewChat, setShowNewChat] = useState(false);
   const [newChatPins, setNewChatPins] = useState('');
   const [groupName, setGroupName] = useState('');
   
+  const [showFriends, setShowFriends] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<User[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [editName, setEditName] = useState(currentUser?.name || '');
+  const [editLang, setEditLang] = useState(language);
+
+  useEffect(() => {
+    // Check if there's a pin in the URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const pinFromUrl = urlParams.get('pin');
+    if (pinFromUrl && /^\d{1,15}$/.test(pinFromUrl)) {
+      setNewChatPins(pinFromUrl);
+      setShowNewChat(true);
+      // Clean up the URL so it doesn't trigger again on refresh
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -37,6 +57,11 @@ export default function Sidebar() {
       // Sort on client
       chatsData.sort((a, b) => b.updatedAt - a.updatedAt);
       setChats(chatsData);
+      
+      // If we don't have an active chat and we have chats, select the first one
+      if (activeChatId === null && chatsData.length > 0) {
+        setActiveChatId(chatsData[0].id!);
+      }
     });
     
     return () => unsubscribe();
@@ -61,9 +86,9 @@ export default function Sidebar() {
         }
         const snapshot = await getDocs(q);
         const results: User[] = [];
-        snapshot.forEach(doc => {
-          if (doc.id !== currentUser?.uid) {
-            results.push(doc.data() as User);
+        snapshot.forEach(docSnap => {
+          if (docSnap.id !== currentUser?.uid) {
+            results.push(docSnap.data() as User);
           }
         });
         setSearchResults(results);
@@ -124,8 +149,22 @@ export default function Sidebar() {
     signOut(auth);
   };
 
-  const toggleLanguage = () => {
-    setLanguage(language === 'ar' ? 'en' : 'ar');
+  const handleSaveSettings = async () => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        name: editName,
+        language: editLang,
+        updatedAt: serverTimestamp()
+      });
+      setCurrentUser({ ...currentUser, name: editName, language: editLang });
+      setLanguage(editLang);
+      i18n.changeLanguage(editLang);
+      toast.success('تم حفظ الإعدادات');
+      setShowSettings(false);
+    } catch (error: any) {
+      toast.error(error.message);
+    }
   };
 
   const handleCreateChat = async () => {
@@ -206,32 +245,48 @@ export default function Sidebar() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-900/20">
-              <span className="text-white font-bold text-xl">{t('app_name').charAt(0)}</span>
+              <span className="text-white font-bold text-xl">{currentUser?.name.charAt(0) || t('app_name').charAt(0)}</span>
             </div>
             <h1 className="text-xl font-bold tracking-tight text-white">{t('app_name')}</h1>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={toggleLanguage} className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
-              <Languages className="w-5 h-5" />
+            <button onClick={() => setShowFriends(true)} className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors" title="الأصدقاء">
+              <Users className="w-5 h-5" />
             </button>
-            <button onClick={toggleTheme} className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
-              {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            <button onClick={() => setShowSettings(true)} className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors" title="الإعدادات">
+              <Settings className="w-5 h-5" />
             </button>
           </div>
         </div>
         
-        <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex items-center justify-between mt-2">
-          <div className="flex flex-col">
-            <span className="text-[10px] uppercase tracking-widest text-slate-500 mb-1 font-semibold">معرف المستخدم (15 رقم)</span>
-            <span className="font-mono text-sm text-blue-400 tracking-widest">{currentUser?.pin15}</span>
-            <span className="text-xs mt-1 text-slate-300 font-medium truncate max-w-[140px]">{currentUser?.name}</span>
+        <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex flex-col mt-2 gap-2">
+          <div className="flex items-center justify-between">
+            <div className="flex flex-col">
+              <span className="text-[10px] uppercase tracking-widest text-slate-500 mb-1 font-semibold">معرف المستخدم (15 رقم)</span>
+              <span className="font-mono text-sm text-blue-400 tracking-widest">{currentUser?.pin15}</span>
+              <span className="text-xs mt-1 text-slate-300 font-medium truncate max-w-[140px]">{currentUser?.name}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button 
+                onClick={async () => {
+                  const link = `${window.location.origin}/?pin=${currentUser?.pin15}`;
+                  await navigator.clipboard.writeText(link);
+                  toast.success('تم نسخ رابط الدعوة');
+                }}
+                className="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors"
+                title="نسخ رابط الدعوة"
+              >
+                <Users className="w-4 h-4" />
+              </button>
+              <button 
+                onClick={handleCopyPin}
+                className="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors"
+                title="نسخ الرقم"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
-          <button 
-            onClick={handleCopyPin}
-            className="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-          </button>
         </div>
       </div>
 
@@ -278,19 +333,7 @@ export default function Sidebar() {
           </div>
         )}
 
-        <button
-          onClick={() => setActiveChatId(null)}
-          className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${
-            activeChatId === null 
-              ? 'bg-blue-600/10 text-blue-400 border border-blue-600/20' 
-              : 'text-slate-400 hover:bg-slate-800 border border-transparent'
-          }`}
-        >
-          <Globe className="w-5 h-5" />
-          <span className="font-medium">{t('global_chat')}</span>
-        </button>
-
-        <div className="pt-4 pb-2 px-2 flex items-center justify-between">
+        <div className="pt-2 pb-2 px-2 flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
             المحادثات
           </span>
@@ -301,6 +344,10 @@ export default function Sidebar() {
             <Plus className="w-4 h-4" />
           </button>
         </div>
+
+        {chats.length === 0 && (
+          <div className="text-center p-4 text-sm text-slate-500">لا توجد محادثات. ابدأ بالبحث أو إنشاء محادثة.</div>
+        )}
 
         {chats.map(chat => (
           <button
@@ -365,6 +412,70 @@ export default function Sidebar() {
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors shadow-lg shadow-blue-600/20"
               >
                 {t('start_chat')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showFriends && <FriendsModal onClose={() => setShowFriends(false)} />}
+
+      {showSettings && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-md rounded-2xl p-6 shadow-2xl">
+            <h3 className="text-xl font-bold mb-6 text-slate-900 dark:text-white flex items-center gap-2">
+              <Settings className="w-5 h-5 text-blue-500" /> الإعدادات
+            </h3>
+            
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-2">اسم العرض</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-slate-200 focus:border-blue-500/50 outline-none"
+                />
+              </div>
+              
+              <div>
+                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-2">اللغة</label>
+                <select
+                  value={editLang}
+                  onChange={(e) => setEditLang(e.target.value as 'en' | 'ar')}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-slate-200 focus:border-blue-500/50 outline-none appearance-none"
+                >
+                  <option value="ar">العربية</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-2">المظهر</label>
+                <select
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value as 'dark' | 'light')}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-slate-200 focus:border-blue-500/50 outline-none appearance-none"
+                >
+                  <option value="dark">داكن (ليلي)</option>
+                  <option value="light">فاتح (نهاري)</option>
+                </select>
+              </div>
+
+            </div>
+
+            <div className="flex items-center gap-3 justify-end mt-8">
+              <button 
+                onClick={() => setShowSettings(false)}
+                className="px-4 py-2 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                إلغاء
+              </button>
+              <button 
+                onClick={handleSaveSettings}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors shadow-lg shadow-blue-600/20"
+              >
+                حفظ
               </button>
             </div>
           </div>
