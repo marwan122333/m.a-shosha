@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Globe, Send, PhoneCall, Paperclip, Loader2, MessageCircle, Settings, Users, Shield, Bell } from 'lucide-react';
+import { Globe, Send, PhoneCall, Paperclip, Loader2, MessageCircle, Search, Settings, Users, Shield, Bell } from 'lucide-react';
 import { useAppStore } from '../store';
 import { auth, db } from '../firebase';
 import { collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, doc, serverTimestamp, limit, getDocs } from 'firebase/firestore';
@@ -10,6 +10,7 @@ import CallScreen from './CallScreen';
 import PinInput from './PinInput';
 import EmojiPicker, { Theme } from 'emoji-picker-react';
 import { playReceiveSound, playSendSound } from '../utils/audio';
+import { timeAgo } from '../utils/time';
 
 export default function ChatArea() {
   const { t } = useTranslation();
@@ -17,6 +18,8 @@ export default function ChatArea() {
   const [messages, setMessages] = useState<any[]>([]);
   const [inputText, setInputText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [messageSearchQuery, setMessageSearchQuery] = useState('');
+  const [showMessageSearch, setShowMessageSearch] = useState(false);
   const [loading, setLoading] = useState(false);
   const prevMessagesLengthRef = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -344,20 +347,45 @@ export default function ChatArea() {
 
       {/* Header */}
       <header className="h-16 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-6 bg-white/80 dark:bg-slate-950/80 backdrop-blur-md sticky top-0 z-10">
-        <div className="flex items-center gap-3">
-          <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]"></div>
-          <h2 className="font-semibold text-slate-900 dark:text-white">
-            {chatDetails?.type === 'group' 
-              ? chatDetails.name 
-              : 'محادثة آمنة'}
-          </h2>
+        <div className="flex items-center gap-3 flex-1 overflow-hidden">
+          <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)] shrink-0"></div>
+          
+          {showMessageSearch ? (
+            <div className="flex-1 flex items-center gap-2 pr-4 ml-4">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                placeholder="ابحث في المحادثة..."
+                value={messageSearchQuery}
+                onChange={(e) => setMessageSearchQuery(e.target.value)}
+                className="flex-1 bg-transparent border-none focus:ring-0 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-500 outline-none w-full min-w-0"
+              />
+            </div>
+          ) : (
+            <h2 className="font-semibold text-slate-900 dark:text-white truncate">
+              {chatDetails?.type === 'group' 
+                ? chatDetails.name 
+                : 'محادثة آمنة'}
+            </h2>
+          )}
         </div>
         
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4 shrink-0 pl-2">
+          <button 
+            onClick={() => {
+              setShowMessageSearch(!showMessageSearch);
+              if (showMessageSearch) setMessageSearchQuery('');
+            }}
+            className={`transition-colors p-2 rounded-full ${showMessageSearch ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+            title="بحث في المحادثة"
+          >
+            <Search className="w-5 h-5" />
+          </button>
           {chatDetails?.type === 'group' && (
             <button 
               onClick={() => setShowGroupSettings(true)}
-              className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
               title="إعدادات المجموعة"
             >
               <Settings className="w-5 h-5" />
@@ -383,29 +411,37 @@ export default function ChatArea() {
             <Loader2 className="w-6 h-6 animate-spin text-slate-500" />
           </div>
         ) : (
-          messages.map((msg) => {
-            const isMe = msg.senderId === currentUser?.uid;
-            
-            return (
-              <div key={msg.id} className={`flex items-start gap-3 ${isMe ? 'flex-row-reverse' : ''}`}>
-                <div className={`w-8 h-8 flex-shrink-0 rounded-full flex items-center justify-center text-xs border ${
-                  isMe ? 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-900/20' : 'bg-slate-800 border-slate-700 text-slate-300'
-                }`}>
-                  {msg.senderName?.charAt(0) || '?'}
-                </div>
-                <div className={`max-w-md ${isMe ? 'flex flex-col items-end' : ''}`}>
-                  <div className={`flex items-center gap-2 mb-1 ${isMe ? 'flex-row-reverse' : ''}`}>
-                    {msg.senderName && (
-                      <span className={`text-xs font-bold ${isMe ? 'text-blue-400' : 'text-slate-300'}`}>
-                        {isMe ? 'أنت' : msg.senderName}
-                      </span>
-                    )}
-                    {msg.senderPin && (
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        #{msg.senderPin}
-                      </span>
-                    )}
+          messages
+            .filter(msg => {
+              if (!messageSearchQuery.trim()) return true;
+              return msg.text?.toLowerCase().includes(messageSearchQuery.toLowerCase());
+            })
+            .map((msg) => {
+              const isMe = msg.senderId === currentUser?.uid;
+              
+              return (
+                <div key={msg.id} className={`flex items-start gap-3 ${isMe ? 'flex-row-reverse' : ''}`}>
+                  <div className={`w-8 h-8 flex-shrink-0 rounded-full flex items-center justify-center text-xs border ${
+                    isMe ? 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-900/20' : 'bg-slate-800 border-slate-700 text-slate-300'
+                  }`}>
+                    {msg.senderName?.charAt(0) || '?'}
                   </div>
+                  <div className={`max-w-md ${isMe ? 'flex flex-col items-end' : ''}`}>
+                    <div className={`flex items-center gap-2 mb-1 ${isMe ? 'flex-row-reverse' : ''}`}>
+                      {msg.senderName && (
+                        <span className={`text-xs font-bold ${isMe ? 'text-blue-400' : 'text-slate-300'}`}>
+                          {isMe ? 'أنت' : msg.senderName}
+                        </span>
+                      )}
+                      {msg.senderPin && (
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          #{msg.senderPin}
+                        </span>
+                      )}
+                      <span className="text-[10px] text-slate-500">
+                        {timeAgo(msg.createdAt)}
+                      </span>
+                    </div>
                   <div 
                     className={`px-4 py-2 text-sm leading-relaxed ${
                       isMe 

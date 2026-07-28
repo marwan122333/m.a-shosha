@@ -51,35 +51,33 @@ export default function FriendsModal({ onClose }: FriendsModalProps) {
   }, [currentUser]);
   
   useEffect(() => {
-    // Load friends
-    const loadFriends = async () => {
-      if (!currentUser?.friends || currentUser.friends.length === 0) {
-        setFriendsList([]);
-        return;
-      }
-      
-      try {
-        const friendsData: User[] = [];
-        // Note: 'in' query supports up to 10 items. For prod, we'd paginate or fetch individually
-        const chunks = [];
-        for (let i = 0; i < currentUser.friends.length; i += 10) {
-          chunks.push(currentUser.friends.slice(i, i + 10));
-        }
-        
-        for (const chunk of chunks) {
-          const q = query(collection(db, 'users'), where('uid', 'in', chunk));
-          const snapshot = await getDocs(q);
-          snapshot.forEach(doc => {
-            friendsData.push(doc.data() as User);
-          });
-        }
-        setFriendsList(friendsData);
-      } catch (e) {
-        console.error(e);
-      }
-    };
+    if (!currentUser?.friends || currentUser.friends.length === 0) {
+      setFriendsList([]);
+      return;
+    }
     
-    loadFriends();
+    const chunks = [];
+    for (let i = 0; i < currentUser.friends.length; i += 10) {
+      chunks.push(currentUser.friends.slice(i, i + 10));
+    }
+    
+    const unsubscribes: any[] = [];
+    let allFriends: Record<string, User> = {};
+
+    chunks.forEach(chunk => {
+      const q = query(collection(db, 'users'), where('uid', 'in', chunk));
+      const unsub = onSnapshot(q, (snapshot) => {
+        snapshot.forEach(docSnap => {
+          allFriends[docSnap.id] = docSnap.data() as User;
+        });
+        setFriendsList(Object.values(allFriends));
+      });
+      unsubscribes.push(unsub);
+    });
+    
+    return () => {
+      unsubscribes.forEach(unsub => unsub());
+    };
   }, [currentUser?.friends]);
 
   const handleSearch = async () => {
@@ -317,7 +315,10 @@ export default function FriendsModal({ onClose }: FriendsModalProps) {
                       </div>
                       <div>
                         <p className="font-semibold text-slate-900 dark:text-white">{user.name}</p>
-                        <p className="text-xs text-slate-500 font-mono tracking-widest">{user.pin15}</p>
+                        <p className="text-xs text-slate-500 font-mono tracking-widest mb-1">{user.pin15}</p>
+                        <p className={`text-xs font-medium ${user.isOnline ? 'text-emerald-500' : 'text-slate-500'}`}>
+                          {user.isOnline ? 'متصل' : 'غير متصل'}
+                        </p>
                       </div>
                     </div>
                   </div>

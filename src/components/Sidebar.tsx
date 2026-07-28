@@ -30,6 +30,49 @@ export default function Sidebar() {
   const [showSettings, setShowSettings] = useState(false);
   const [editName, setEditName] = useState(currentUser?.name || '');
   const [editLang, setEditLang] = useState(language);
+  
+  const [usersCache, setUsersCache] = useState<Record<string, User>>({});
+
+  useEffect(() => {
+    if (!chats.length || !currentUser) return;
+    const missingUserIds = new Set<string>();
+    chats.forEach(chat => {
+      chat.participants.forEach(pid => {
+        if (!usersCache[pid] && pid !== currentUser.uid) {
+          missingUserIds.add(pid);
+        }
+      });
+    });
+
+    if (missingUserIds.size === 0) return;
+
+    const fetchUsers = async () => {
+      const ids = Array.from(missingUserIds);
+      const chunks = [];
+      for (let i = 0; i < ids.length; i += 10) {
+        chunks.push(ids.slice(i, i + 10));
+      }
+      
+      const newUsers: Record<string, User> = {};
+      for (const chunk of chunks) {
+        try {
+          const q = query(collection(db, 'users'), where('uid', 'in', chunk));
+          const snap = await getDocs(q);
+          snap.forEach(docSnap => {
+            newUsers[docSnap.id] = docSnap.data() as User;
+          });
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      
+      if (Object.keys(newUsers).length > 0) {
+        setUsersCache(prev => ({ ...prev, ...newUsers }));
+      }
+    };
+    
+    fetchUsers();
+  }, [chats, currentUser]);
 
   useEffect(() => {
     // Check if there's a pin in the URL
@@ -363,23 +406,45 @@ export default function Sidebar() {
           <div className="text-center p-4 text-sm text-slate-500">لا توجد محادثات. ابدأ بالبحث أو إنشاء محادثة.</div>
         )}
 
-        {chats.map(chat => (
-          <button
-            key={chat.id}
-            onClick={() => setActiveChatId(chat.id!)}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${
-              activeChatId === chat.id 
-                ? 'bg-blue-600/10 text-blue-400 border border-blue-600/20' 
-                : 'text-slate-400 hover:bg-slate-800 border border-transparent'
-            }`}
-          >
-            {chat.type === 'group' ? <Users className="w-5 h-5" /> : <MessageCircle className="w-5 h-5" />}
-            <div className="flex-1 flex flex-col items-start truncate">
-              <span className="truncate w-full text-start font-medium">{chat.type === 'group' ? chat.name : 'محادثة خاصة'}</span>
-              <span className="text-xs truncate w-full text-start opacity-70">{chat.lastMessage || '...'}</span>
-            </div>
-          </button>
-        ))}
+        {chats.map(chat => {
+          let title = '';
+          let subtitle = '';
+
+          if (chat.type === 'private') {
+            const otherParticipantId = chat.participants.find(p => p !== currentUser?.uid);
+            const otherUser = otherParticipantId ? usersCache[otherParticipantId] : null;
+            title = otherUser ? otherUser.name : 'محادثة خاصة';
+            subtitle = otherUser ? otherUser.pin15 : '';
+          } else {
+            title = chat.name || 'مجموعة';
+            const participantNames = chat.participants
+              .filter(p => p !== currentUser?.uid)
+              .map(p => usersCache[p]?.name || '...')
+              .join(', ');
+            subtitle = participantNames;
+          }
+
+          return (
+            <button
+              key={chat.id}
+              onClick={() => setActiveChatId(chat.id!)}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${
+                activeChatId === chat.id 
+                  ? 'bg-blue-600/10 text-blue-400 border border-blue-600/20' 
+                  : 'text-slate-400 hover:bg-slate-800 border border-transparent'
+              }`}
+            >
+              <div className="shrink-0">
+                {chat.type === 'group' ? <Users className="w-5 h-5" /> : <MessageCircle className="w-5 h-5" />}
+              </div>
+              <div className="flex-1 flex flex-col items-start truncate overflow-hidden">
+                <span className="truncate w-full text-start font-medium text-slate-200">{title}</span>
+                {subtitle && <span className="text-[10px] truncate w-full text-start text-slate-500 font-mono mb-0.5">{subtitle}</span>}
+                <span className="text-xs truncate w-full text-start opacity-70 text-blue-300">{chat.lastMessage || '...'}</span>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       <div className="p-4 border-t border-slate-800">
