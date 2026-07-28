@@ -95,7 +95,11 @@ export default function App() {
     try {
       await signInWithPopup(auth, provider);
     } catch (error: any) {
-      toast.error(error.message);
+      if (error.code === 'auth/unauthorized-domain') {
+        toast.error('لم يتم تفويض هذا النطاق. يرجى إضافة connection-27.vercel.app إلى النطاقات المعتمدة في Firebase Console.', { duration: 10000 });
+      } else {
+        toast.error(error.message);
+      }
     }
   };
 
