@@ -9,6 +9,7 @@ import { generateRandomPin15 } from './utils';
 import { Toaster, toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import Layout from './components/Layout';
+import WelcomeModal from './components/WelcomeModal';
 import './i18n';
 import { MessageSquare, LogIn, Loader2 } from 'lucide-react';
 
@@ -136,6 +137,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-blue-500/30">
       <Layout />
+      <WelcomeModal />
       <Toaster position="top-center" theme={theme} richColors />
     </div>
   );

@@ -8,13 +8,18 @@ import { GlobalMessage, Message, Chat } from '../types';
 import { toast } from 'sonner';
 import CallScreen from './CallScreen';
 import PinInput from './PinInput';
+import EmojiPicker, { Theme } from 'emoji-picker-react';
+import { playReceiveSound, playSendSound } from '../utils/audio';
 
 export default function ChatArea() {
   const { t } = useTranslation();
   const { currentUser, activeChatId } = useAppStore();
   const [messages, setMessages] = useState<any[]>([]);
   const [inputText, setInputText] = useState('');
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [loading, setLoading] = useState(false);
+  const prevMessagesLengthRef = useRef(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [chatParticipants, setChatParticipants] = useState<string[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   
@@ -37,7 +42,7 @@ export default function ChatArea() {
     const unsubscribeCalls = onSnapshot(callsQ, (snapshot) => {
       let callFound = false;
       snapshot.forEach((docSnap) => {
-        const callData = { id: docSnap.id, ...docSnap.data() };
+        const callData: any = { id: docSnap.id, ...docSnap.data() };
         if (callData.status !== 'ended') {
           setActiveCall(callData);
           setShowCallUI(true);
@@ -100,6 +105,14 @@ export default function ChatArea() {
       // Client-side sorting because we don't have a composite index for where('chatId') + orderBy('createdAt')
       msgs.sort((a, b) => a.createdAt - b.createdAt);
       
+      if (msgs.length > prevMessagesLengthRef.current && prevMessagesLengthRef.current > 0) {
+        const lastMsg = msgs[msgs.length - 1];
+        if (lastMsg.senderId !== currentUser.uid) {
+          playReceiveSound();
+        }
+      }
+      prevMessagesLengthRef.current = msgs.length;
+
       setMessages(msgs);
       setLoading(false);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
@@ -164,12 +177,17 @@ export default function ChatArea() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!inputText.trim() || !currentUser) return;
 
     const text = inputText.trim();
     setInputText('');
+    setShowEmojiPicker(false);
+    
+    if (inputRef.current) {
+      inputRef.current.style.height = 'auto';
+    }
 
     try {
       await addDoc(collection(db, 'messages'), {
@@ -181,6 +199,7 @@ export default function ChatArea() {
         participants: chatParticipants,
         mediaUrl: ''
       });
+      playSendSound();
       
       // Update chat lastMessage
       await updateDoc(doc(db, 'chats', activeChatId), {
@@ -226,6 +245,23 @@ export default function ChatArea() {
     } catch (error: any) {
       toast.error('حدث خطأ أثناء بدء المكالمة: ' + error.message);
     }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputText(e.target.value);
+    e.target.style.height = 'auto';
+    e.target.style.height = `${Math.min(e.target.scrollHeight, 150)}px`;
+  };
+
+  const onEmojiClick = (emojiObject: any) => {
+    setInputText(prev => prev + emojiObject.emoji);
   };
 
   const handleAcceptCall = async () => {
@@ -400,8 +436,13 @@ export default function ChatArea() {
       </div>
 
       {/* Input */}
-      <footer className="p-6 pt-0">
-        <form onSubmit={handleSendMessage} className="bg-slate-900 border border-slate-800 rounded-2xl p-2 flex items-center gap-2 focus-within:border-blue-500/50 transition-all shadow-xl">
+      <footer className="p-6 pt-0 relative">
+        {showEmojiPicker && (
+          <div className="absolute bottom-[80px] right-6 z-10 shadow-2xl">
+            <EmojiPicker onEmojiClick={onEmojiClick} theme={Theme.DARK} />
+          </div>
+        )}
+        <form onSubmit={handleSendMessage} className="bg-slate-900 border border-slate-800 rounded-2xl p-2 flex items-end gap-2 focus-within:border-blue-500/50 transition-all shadow-xl">
           <input 
             type="file" 
             ref={fileInputRef} 
@@ -411,23 +452,34 @@ export default function ChatArea() {
           <button 
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="p-3 text-slate-400 hover:text-blue-500 transition-colors"
+            className="p-3 text-slate-400 hover:text-blue-500 transition-colors mb-1"
           >
             <Paperclip className="w-5 h-5" />
           </button>
           
-          <input
-            type="text"
+          <button 
+            type="button"
+            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            className={`p-3 transition-colors mb-1 ${showEmojiPicker ? 'text-blue-500' : 'text-slate-400 hover:text-blue-500'}`}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>
+          </button>
+          
+          <textarea
+            ref={inputRef}
             value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
+            onChange={handleInput}
+            onKeyDown={handleKeyDown}
             placeholder={t('type_message')}
-            className="flex-1 bg-transparent border-none focus:ring-0 text-sm py-3 px-2 text-slate-100 outline-none"
+            rows={1}
+            className="flex-1 bg-transparent border-none focus:ring-0 text-sm py-3 px-2 text-slate-100 outline-none resize-none max-h-[150px] custom-scrollbar"
+            style={{ minHeight: '44px' }}
           />
           
           <button 
             type="submit"
             disabled={!inputText.trim()}
-            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:hover:bg-blue-600 text-white p-3 rounded-xl shadow-lg shadow-blue-600/20 transition-all"
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:hover:bg-blue-600 text-white p-3 rounded-xl shadow-lg shadow-blue-600/20 transition-all mb-1"
           >
             <Send className="w-5 h-5 rtl:-scale-x-100" />
           </button>

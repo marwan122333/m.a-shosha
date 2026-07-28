@@ -9,6 +9,7 @@ import { Chat, User } from '../types';
 import { toast } from 'sonner';
 import PinInput from './PinInput';
 import FriendsModal from './FriendsModal';
+import CreateChatModal from './CreateChatModal';
 
 export default function Sidebar() {
   const { t, i18n } = useTranslation();
@@ -24,6 +25,7 @@ export default function Sidebar() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<User[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [showCreateChatMode, setShowCreateChatMode] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
   const [editName, setEditName] = useState(currentUser?.name || '');
@@ -338,10 +340,22 @@ export default function Sidebar() {
             المحادثات
           </span>
           <button 
-            onClick={() => setShowNewChat(true)}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            onClick={() => setShowCreateChatMode(!showCreateChatMode)}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 relative"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className={`w-4 h-4 transition-transform ${showCreateChatMode ? 'rotate-45' : ''}`} />
+            
+            {showCreateChatMode && (
+              <div className="absolute top-full mt-2 left-0 w-48 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl overflow-hidden z-50 text-right py-1">
+                <div 
+                  onClick={(e) => { e.stopPropagation(); setShowNewChat(true); setShowCreateChatMode(false); }}
+                  className="px-4 py-2 hover:bg-slate-700 flex items-center gap-2 cursor-pointer text-sm text-slate-200"
+                >
+                  <MessageCircle className="w-4 h-4 text-blue-400" />
+                  محادثة جديدة
+                </div>
+              </div>
+            )}
           </button>
         </div>
 
@@ -378,45 +392,7 @@ export default function Sidebar() {
         </button>
       </div>
 
-      {showNewChat && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl p-6 shadow-2xl">
-            <h3 className="text-xl font-bold mb-4 text-white">{t('new_chat')}</h3>
-            
-            <input
-              type="text"
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 mb-4 text-slate-200 placeholder-slate-500 focus:border-blue-500/50 focus:ring-0 outline-none transition-all"
-              placeholder={t('group_name') + ' (اختياري)'}
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-            />
-
-            <p className="text-xs uppercase tracking-widest text-slate-500 mb-2 font-semibold">
-              {t('enter_pins_comma')}
-            </p>
-            <textarea
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 mb-4 resize-none h-24 text-slate-200 placeholder-slate-500 focus:border-blue-500/50 focus:ring-0 outline-none transition-all font-mono"
-              placeholder="123456789012345, ..."
-              value={newChatPins}
-              onChange={(e) => setNewChatPins(e.target.value)}
-            />
-            <div className="flex items-center gap-3 justify-end mt-2">
-              <button 
-                onClick={() => setShowNewChat(false)}
-                className="px-4 py-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-              >
-                إلغاء
-              </button>
-              <button 
-                onClick={handleCreateChat}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors shadow-lg shadow-blue-600/20"
-              >
-                {t('start_chat')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showNewChat && <CreateChatModal onClose={() => setShowNewChat(false)} chats={chats} />}
 
       {showFriends && <FriendsModal onClose={() => setShowFriends(false)} />}
 

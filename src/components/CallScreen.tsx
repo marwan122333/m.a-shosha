@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PhoneCall, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import { PhoneCall, Mic, MicOff, Volume2, VolumeX, Video, VideoOff, MonitorUp, PhoneOff } from 'lucide-react';
 import { db } from '../firebase';
 import { doc, updateDoc, onSnapshot, collection, addDoc } from 'firebase/firestore';
 import { toast } from 'sonner';
@@ -13,12 +13,36 @@ interface CallScreenProps {
 export default function CallScreen({ call, onEndCall }: CallScreenProps) {
   const { currentUser } = useAppStore();
   const [isMuted, setIsMuted] = useState(false);
+  const [isVideoEnabled, setIsVideoEnabled] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [duration, setDuration] = useState(0);
+
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement>(null);
+  
+  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
 
   const isCaller = currentUser?.uid === call.callerId;
+  const isConnected = call.status === 'connected';
+
+  // Timer
+  useEffect(() => {
+    let interval: any;
+    if (isConnected) {
+      interval = setInterval(() => {
+        setDuration(prev => prev + 1);
+      }, 1000);
+    }
+    return () => clearInterval(interval);
+  }, [isConnected]);
+
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     const setupWebRTC = async () => {
@@ -26,59 +50,55 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
       
       const pc = new RTCPeerConnection({
         iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
+          { urls: ['stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }
         ]
       });
       pcRef.current = pc;
 
-      // Get local audio
+      remoteStreamRef.current = new MediaStream();
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+
+      pc.ontrack = (event) => {
+        event.streams[0].getTracks().forEach((track) => {
+          remoteStreamRef.current?.addTrack(track);
+        });
+      };
+
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
         localStreamRef.current = stream;
+        
+        // Initially disable video
+        stream.getVideoTracks().forEach(track => track.enabled = false);
+
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+        }
+
         stream.getTracks().forEach(track => {
           if (pc.signalingState !== 'closed') {
             pc.addTrack(track, stream);
           }
         });
       } catch (error) {
-        toast.error('لا يمكن الوصول إلى الميكروفون. تأكد من إعطاء الصلاحيات.');
-        console.error('Error accessing media devices.', error);
-        
-        // Attempt to end the call since we can't participate
-        try {
-          await updateDoc(doc(db, 'calls', call.id), { status: 'ended' });
-        } catch (e) {
-          // ignore
-        }
-        onEndCall();
+        toast.error('تعذر الوصول إلى الكاميرا أو الميكروفون.');
         return;
       }
-
-      // Handle remote audio
-      pc.ontrack = (event) => {
-        if (!remoteStreamRef.current) {
-          remoteStreamRef.current = new MediaStream();
-        }
-        remoteStreamRef.current.addTrack(event.track);
-        if (remoteAudioRef.current) {
-          remoteAudioRef.current.srcObject = remoteStreamRef.current;
-        }
-      };
 
       const callDocRef = doc(db, 'calls', call.id);
       const offerCandidatesRef = collection(callDocRef, 'offerCandidates');
       const answerCandidatesRef = collection(callDocRef, 'answerCandidates');
 
-      pc.onicecandidate = async (event) => {
+      pc.onicecandidate = (event) => {
         if (event.candidate) {
-          const candidatesRef = isCaller ? offerCandidatesRef : answerCandidatesRef;
-          await addDoc(candidatesRef, event.candidate.toJSON());
+          addDoc(isCaller ? offerCandidatesRef : answerCandidatesRef, event.candidate.toJSON());
         }
       };
 
       if (isCaller) {
-        // Caller creates offer
+        // Create Offer
         const offerDescription = await pc.createOffer();
         await pc.setLocalDescription(offerDescription);
 
@@ -89,29 +109,27 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
           }
         });
 
-        // Listen for answer
         onSnapshot(callDocRef, (snapshot) => {
           const data = snapshot.data();
-          if (!pc.currentRemoteDescription && data?.answer) {
+          if (pc.signalingState !== 'closed' && !pc.currentRemoteDescription && data?.answer) {
             const answerDescription = new RTCSessionDescription(data.answer);
             pc.setRemoteDescription(answerDescription);
           }
         });
 
-        // Listen for remote ICE candidates
         onSnapshot(answerCandidatesRef, (snapshot) => {
           snapshot.docChanges().forEach((change) => {
             if (change.type === 'added') {
               const candidate = new RTCIceCandidate(change.doc.data());
-              pc.addIceCandidate(candidate);
+              if (pc.signalingState !== 'closed') pc.addIceCandidate(candidate);
             }
           });
         });
       } else {
-        // Answerer answers the offer
+        // Create Answer
         onSnapshot(callDocRef, async (snapshot) => {
           const data = snapshot.data();
-          if (data?.offer && !pc.currentRemoteDescription) {
+          if (pc.signalingState !== 'closed' && data?.offer && !pc.currentRemoteDescription) {
             const offerDescription = new RTCSessionDescription(data.offer);
             await pc.setRemoteDescription(offerDescription);
 
@@ -127,27 +145,26 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
           }
         });
 
-        // Listen for remote ICE candidates
         onSnapshot(offerCandidatesRef, (snapshot) => {
           snapshot.docChanges().forEach((change) => {
             if (change.type === 'added') {
               const candidate = new RTCIceCandidate(change.doc.data());
-              pc.addIceCandidate(candidate);
+              if (pc.signalingState !== 'closed') pc.addIceCandidate(candidate);
             }
           });
         });
       }
     };
 
-    if (call.status === 'connected') {
+    if (call.status === 'connected' || isCaller) {
       setupWebRTC();
     }
 
     return () => {
-      localStreamRef.current?.getTracks().forEach(track => track.stop());
+      localStreamRef.current?.getTracks().forEach(t => t.stop());
       pcRef.current?.close();
     };
-  }, [call.status, isCaller, currentUser, call.id]);
+  }, [call.id, isCaller, currentUser]);
 
   const toggleMute = () => {
     if (localStreamRef.current) {
@@ -158,60 +175,168 @@ export default function CallScreen({ call, onEndCall }: CallScreenProps) {
     }
   };
 
-  const handleEndCallClick = async () => {
-    try {
-      await updateDoc(doc(db, 'calls', call.id), { status: 'ended' });
-    } catch (e) {
-      console.error(e);
+  const toggleVideo = () => {
+    if (localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach(track => {
+        // If we are screen sharing, we might need to stop it to re-enable camera. For simplicity, just toggle video track enabled state.
+        if (track.label.includes('screen')) {
+           // It's a screen track, handled differently
+        } else {
+          track.enabled = !track.enabled;
+          setIsVideoEnabled(track.enabled);
+        }
+      });
     }
-    onEndCall();
+  };
+
+  const toggleScreenShare = async () => {
+    try {
+      if (isScreenSharing) {
+        // Stop screen share, revert to camera
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        const videoTrack = stream.getVideoTracks()[0];
+        
+        const sender = pcRef.current?.getSenders().find(s => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(videoTrack);
+        }
+        
+        // Update local ref
+        if (localStreamRef.current) {
+          const oldVideoTrack = localStreamRef.current.getVideoTracks()[0];
+          localStreamRef.current.removeTrack(oldVideoTrack);
+          oldVideoTrack.stop();
+          localStreamRef.current.addTrack(videoTrack);
+          
+          if (localVideoRef.current) {
+            localVideoRef.current.srcObject = localStreamRef.current;
+          }
+        }
+        
+        videoTrack.enabled = isVideoEnabled;
+        setIsScreenSharing(false);
+        
+      } else {
+        // Start screen share
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        const screenTrack = stream.getVideoTracks()[0];
+        
+        // When user clicks "Stop sharing" on browser UI
+        screenTrack.onended = () => {
+          toggleScreenShare(); // revert
+        };
+
+        const sender = pcRef.current?.getSenders().find(s => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(screenTrack);
+        }
+        
+        if (localStreamRef.current) {
+          const oldVideoTrack = localStreamRef.current.getVideoTracks()[0];
+          localStreamRef.current.removeTrack(oldVideoTrack);
+          oldVideoTrack.stop();
+          localStreamRef.current.addTrack(screenTrack);
+          
+          if (localVideoRef.current) {
+            localVideoRef.current.srcObject = localStreamRef.current;
+          }
+        }
+        setIsScreenSharing(true);
+        setIsVideoEnabled(true);
+      }
+    } catch (e) {
+      console.error('Error sharing screen', e);
+      toast.error('فشلت مشاركة الشاشة');
+    }
+  };
+
+  const handleEndCall = async () => {
+    try {
+      if (call.status !== 'ended') {
+        await updateDoc(doc(db, 'calls', call.id), { status: 'ended' });
+      }
+      onEndCall();
+    } catch (e) {
+      toast.error('حدث خطأ أثناء إنهاء المكالمة');
+    }
   };
 
   return (
-    <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-4 w-80 animate-in fade-in slide-in-from-top-4">
-      <audio ref={remoteAudioRef} autoPlay />
+    <div className="absolute inset-0 z-40 bg-slate-950 flex flex-col items-center justify-between p-4 sm:p-8">
       
-      <div className={`w-16 h-16 rounded-full flex items-center justify-center ${call.status === 'connected' ? 'bg-emerald-600/20' : 'bg-blue-600/20 animate-pulse'}`}>
-        <PhoneCall className={`w-8 h-8 ${call.status === 'connected' ? 'text-emerald-500' : 'text-blue-500'}`} />
-      </div>
-      
-      <div className="text-center">
-        <h3 className="text-lg font-bold text-white">مكالمة صوتية</h3>
-        <p className="text-sm text-slate-400">
-          {call.status === 'ringing' 
-            ? (isCaller ? 'جاري الاتصال...' : 'مكالمة واردة...') 
-            : 'متصل - تشفير النظير للنظير نشط'}
-        </p>
+      {/* Remote Video / Status */}
+      <div className="flex-1 w-full flex items-center justify-center relative overflow-hidden rounded-3xl bg-slate-900 border border-slate-800">
+        <video 
+          ref={remoteVideoRef} 
+          autoPlay 
+          playsInline 
+          className="w-full h-full object-cover"
+        />
+        
+        {/* Local Video Picture-in-Picture */}
+        <div className="absolute bottom-4 right-4 w-24 h-32 sm:w-32 sm:h-48 bg-slate-800 rounded-xl overflow-hidden border-2 border-slate-700 shadow-2xl z-10">
+          <video 
+            ref={localVideoRef} 
+            autoPlay 
+            playsInline 
+            muted 
+            className="w-full h-full object-cover"
+          />
+        </div>
+
+        {!isConnected && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 z-20">
+            <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center mb-6 animate-pulse">
+              <PhoneCall className="w-10 h-10 text-blue-500" />
+            </div>
+            <h2 className="text-2xl font-bold text-white mb-2">
+              {isCaller ? 'جاري الاتصال...' : 'مكالمة واردة...'}
+            </h2>
+            <p className="text-slate-400">يرجى الانتظار</p>
+          </div>
+        )}
       </div>
 
-      <div className="flex items-center gap-4 mt-2">
-        {call.status === 'connected' && (
-          <button 
-            onClick={toggleMute} 
-            className={`w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors shadow-lg ${isMuted ? 'bg-slate-700 hover:bg-slate-600' : 'bg-slate-800 hover:bg-slate-700'}`}
-          >
-            {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-        )}
-        
-        {call.status === 'ringing' && !isCaller && (
-          <button 
-            onClick={async () => {
-              await updateDoc(doc(db, 'calls', call.id), { status: 'connected' });
-            }} 
-            className="w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center text-white transition-colors shadow-lg shadow-emerald-900/20"
-          >
-            <PhoneCall className="w-5 h-5" />
-          </button>
-        )}
-        
+      {/* Timer */}
+      {isConnected && (
+        <div className="mt-6 mb-2 bg-slate-800/80 backdrop-blur-sm px-6 py-2 rounded-full border border-slate-700 text-slate-200 font-mono text-lg font-medium shadow-lg">
+          {formatTime(duration)}
+        </div>
+      )}
+
+      {/* Controls */}
+      <div className="flex items-center gap-4 mt-6 bg-slate-900/80 backdrop-blur-md p-4 rounded-2xl border border-slate-800 shadow-2xl">
         <button 
-          onClick={handleEndCallClick} 
-          className="w-12 h-12 rounded-full bg-red-600 hover:bg-red-500 flex items-center justify-center text-white transition-colors shadow-lg shadow-red-900/20"
+          onClick={toggleMute}
+          className={`w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-lg ${isMuted ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
         >
-          <PhoneCall className="w-5 h-5 rotate-[135deg]" />
+          {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+        </button>
+
+        <button 
+          onClick={toggleVideo}
+          className={`w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-lg ${!isVideoEnabled ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+        >
+          {!isVideoEnabled ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />}
+        </button>
+        
+        {isConnected && (
+          <button 
+            onClick={toggleScreenShare}
+            className={`w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-lg ${isScreenSharing ? 'bg-blue-600 text-white hover:bg-blue-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+          >
+            <MonitorUp className="w-6 h-6" />
+          </button>
+        )}
+
+        <button 
+          onClick={handleEndCall}
+          className="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 flex items-center justify-center text-white transition-all shadow-lg shadow-red-600/20 ml-4"
+        >
+          <PhoneOff className="w-7 h-7" />
         </button>
       </div>
+
     </div>
   );
 }
